@@ -117,3 +117,22 @@ def load_liar(data_dir: str, drop_train_overlap: bool = True) -> dict:
         splits["train"] = splits["train"][~mask].reset_index(drop=True)
 
     return splits
+
+# ----------------------------------------------------------------------
+# 500-claim test subset (used by every model so LLM results are comparable)
+# ----------------------------------------------------------------------
+SUBSET_FILENAME = "test_subset_500_ids.csv"
+
+
+def subset_path(data_dir: str) -> str:
+    """Where the subset ID file lives: <project>/data/splits/test_subset_500_ids.csv"""
+    return os.path.join(os.path.dirname(data_dir), "splits", SUBSET_FILENAME)
+
+
+def load_test_subset(test_df: pd.DataFrame, path: str) -> pd.DataFrame:
+    """Return the rows of test_df listed in the subset file, in the file's order."""
+    ids = pd.read_csv(path, dtype={"id": str})["id"]
+    subset = test_df.set_index("id").loc[ids].reset_index()
+    if len(subset) != len(ids):
+        raise ValueError("Some subset IDs were not found in the test set")
+    return subset
