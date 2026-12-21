@@ -73,7 +73,7 @@ def read_split(path: str) -> pd.DataFrame:
     return df
 
 
-def load_liar(data_dir: str, drop_train_overlap: bool = False) -> dict:
+def load_liar(data_dir: str, drop_train_overlap: bool = True) -> dict:
     """Load all three splits with labels and cleaned text added.
 
     Returns {"train": df, "validation": df, "test": df}. Each df gets:
