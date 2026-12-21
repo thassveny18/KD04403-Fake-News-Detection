@@ -107,7 +107,8 @@ def plot_confusion_matrix(y_true, y_pred, task: str, title: str, path: str = Non
             ax.text(j, i, f"{counts[i, j]}\n{shares[i, j]:.0%}",
                     ha="center", va="center", color=color, fontsize=9)
     ax.set_xticks(range(len(col_names)), col_names,
-                  rotation=30 if task == "6class" else 0, ha="right" if task == "6class" else "center")
+                  rotation=30 if task == "6class" else 0,
+                  ha="right" if task == "6class" else "center")
     ax.set_yticks(range(len(names)), names)
     ax.set_xlabel("Predicted label")
     ax.set_ylabel("True label")
@@ -121,16 +122,38 @@ def plot_confusion_matrix(y_true, y_pred, task: str, title: str, path: str = Non
 
 
 # ----------------------------------------------------------------------
+# torch is imported once, lazily. If it is missing or fails to load, the
+# GPU helpers switch off instead of crashing the run.
+# ----------------------------------------------------------------------
+_TORCH = "unchecked"
+
+
+def _get_torch():
+    """Import torch once; return None if it is missing or broken."""
+    global _TORCH
+    if isinstance(_TORCH, str):
+        try:
+            import torch
+            _TORCH = torch
+        except Exception as err:   # ImportError or a broken install/session
+            print(f"[evaluate] torch unavailable ({type(err).__name__}); "
+                  "GPU sync and VRAM readings are disabled")
+            _TORCH = None
+    return _TORCH
+
+
+def _gpu_ready() -> bool:
+    torch = _get_torch()
+    return torch is not None and torch.cuda.is_available()
+
+
+# ----------------------------------------------------------------------
 # Timing and memory (same method for every model)
 # ----------------------------------------------------------------------
 def _sync_gpu():
     """Wait for queued GPU work to finish so timings are real."""
-    try:
-        import torch
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
-    except ImportError:
-        pass
+    if _gpu_ready():
+        _get_torch().cuda.synchronize()
 
 
 def time_per_item(predict_one, items, warmup: int = 5, show_progress: bool = True):
@@ -175,23 +198,16 @@ def measure_throughput(predict_batch, items, batch_size: int, warmup_batches: in
 
 def reset_peak_vram():
     """Call right before the run you want to measure."""
-    try:
-        import torch
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-            torch.cuda.reset_peak_memory_stats()
-    except ImportError:
-        pass
+    if _gpu_ready():
+        torch = _get_torch()
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
 
 
 def peak_vram_gb():
     """Peak GPU memory since the last reset, in GB (None on CPU)."""
-    try:
-        import torch
-        if torch.cuda.is_available():
-            return round(torch.cuda.max_memory_allocated() / 1024 ** 3, 3)
-    except ImportError:
-        pass
+    if _gpu_ready():
+        return round(_get_torch().cuda.max_memory_allocated() / 1024 ** 3, 3)
     return None
 
 
@@ -208,16 +224,14 @@ def environment_info() -> dict:
     """Hardware and library versions, stored with every result."""
     info = {"python": platform.python_version(),
             "date": datetime.datetime.now().isoformat(timespec="seconds")}
-    for lib in ("torch", "transformers", "sklearn", "peft", "bitsandbytes"):
+    for lib in ("transformers", "sklearn", "peft", "bitsandbytes"):
         try:
             info[lib] = __import__(lib).__version__
-        except ImportError:
+        except Exception:
             info[lib] = None
-    try:
-        import torch
-        info["gpu"] = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU only"
-    except ImportError:
-        info["gpu"] = "CPU only"
+    torch = _get_torch()
+    info["torch"] = torch.__version__ if torch is not None else None
+    info["gpu"] = torch.cuda.get_device_name(0) if _gpu_ready() else "CPU only"
     return info
 
 
