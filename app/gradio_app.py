@@ -47,9 +47,6 @@ class DemoModels:
 
     def __init__(self, m1_dir, llm_name="Qwen/Qwen2.5-7B-Instruct", adapter_dir=None, max_len=128):
         self.max_len = max_len
-            # Warm up both models so the first real click shows true speed
-        self.check_m1("Warm-up claim.")
-        self.check_llm("Warm-up claim.")
 
         # M1: DistilBERT
         self.m1_tok = AutoTokenizer.from_pretrained(m1_dir)
@@ -69,6 +66,11 @@ class DemoModels:
         else:
             self.llm_label = "M2: Qwen2.5-7B, prompted"
         self.llm.eval()
+
+        # Warm up both models so the first real click shows true speed.
+        # Must stay at the END: both models have to be loaded first.
+        self.check_m1("Warm-up claim.")
+        self.check_llm("Warm-up claim.")
 
     @torch.inference_mode()
     def check_m1(self, text):
