@@ -47,6 +47,9 @@ class DemoModels:
 
     def __init__(self, m1_dir, llm_name="Qwen/Qwen2.5-7B-Instruct", adapter_dir=None, max_len=128):
         self.max_len = max_len
+            # Warm up both models so the first real click shows true speed
+        self.check_m1("Warm-up claim.")
+        self.check_llm("Warm-up claim.")
 
         # M1: DistilBERT
         self.m1_tok = AutoTokenizer.from_pretrained(m1_dir)
@@ -93,26 +96,53 @@ class DemoModels:
         return parse_label(raw, task="binary"), raw, ms
 
 
-def build_demo(models, examples):
-    """Build the Gradio page. `examples` is a list of claim strings."""
+def build_demo(models, examples, gold_lookup=None):
+    """Build the Gradio page.
+
+    examples:    list of claim strings shown as clickable examples
+    gold_lookup: {lowercased cleaned claim: (6-class label name, binary label id)}
+                 built from the TEST SET. It is only displayed after both models
+                 answer, and is never passed to the models.
+    """
+    gold_lookup = gold_lookup or {}
+
+    def verdict(pred, gold):
+        """'Correct' / 'Wrong' line, only when the true rating is known."""
+        if gold is None:
+            return ""
+        return "\n\n**Correct**" if pred == gold else "\n\n**Wrong**"
 
     def run(claim):
         claim = clean_text(claim)   # same cleaning as in the experiments
         if not claim:
-            return "Enter a claim first.", ""
+            return "Enter a claim first.", "", ""
 
         label, conf, t1 = models.check_m1(claim)
         pred, raw, t2 = models.check_llm(claim)
 
+        # True rating: only for claims found in the test set
+        match = gold_lookup.get(claim.lower())
+        if match:
+            six_label, gold = match
+            gold_md = (f"### PolitiFact rating\n"
+                       f"**{six_label}**, which counts as **{LABELS_2[gold]}**")
+        else:
+            gold = None
+            gold_md = ("### PolitiFact rating\n"
+                       "Not in the test set, so there is no rating to compare against.")
+
         m1_md = (f"### M1: DistilBERT\n"
                  f"**{LABELS_2[label]}** ({conf:.0%} confident)\n\n"
-                 f"Response time: {t1:.0f} ms")
+                 f"Response time: {t1:.0f} ms"
+                 f"{verdict(label, gold)}")
+
         llm_answer = LABELS_2[pred] if pred != INVALID else "Could not read the answer"
         llm_md = (f"### {models.llm_label}\n"
                   f"**{llm_answer}**\n\n"
                   f"Model output: `{raw}`\n\n"
-                  f"Response time: {t2:.0f} ms")
-        return m1_md, llm_md
+                  f"Response time: {t2:.0f} ms"
+                  f"{verdict(pred, gold)}")
+        return gold_md, m1_md, llm_md
 
     with gr.Blocks(title="Political claim checker") as demo:
         gr.Markdown("# Political claim checker: a small model vs a large model")
@@ -123,6 +153,7 @@ def build_demo(models, examples):
         with gr.Row():
             out_m1 = gr.Markdown()
             out_llm = gr.Markdown()
+        out_gold = gr.Markdown()   # shown under both answers
         gr.Examples(examples=[[e] for e in examples], inputs=claim)
-        button.click(run, inputs=claim, outputs=[out_m1, out_llm])
+        button.click(run, inputs=claim, outputs=[out_gold, out_m1, out_llm])
     return demo
